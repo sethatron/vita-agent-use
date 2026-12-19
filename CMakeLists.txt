@@ -65,7 +65,7 @@ if(CMAKE_CROSSCOMPILING)
         target_compile_options(vita_agent_loader PRIVATE -Wall -Wextra -Werror -mcpu=cortex-a9)
         target_link_options(vita_agent_loader PRIVATE -nostdlib -Wl,-q)
         target_link_libraries(vita_agent_loader PRIVATE k SceSysmodule_stub SceKernelModulemgr_stub
-            SceLibKernel_stub SceKernelThreadMgr_stub SceIofilemgr_stub gcc)
+            SceLibKernel_stub SceKernelThreadMgr_stub SceIofilemgr_stub SceCtrl_stub gcc)
         vita_create_self(vita_agent_loader.suprx vita_agent_loader CONFIG loader.yml UNSAFE)
     endif()
     target_compile_options(vau_core PRIVATE -mcpu=cortex-a9 -mgeneral-regs-only -mno-unaligned-access)

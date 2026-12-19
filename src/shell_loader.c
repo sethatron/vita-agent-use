@@ -8,6 +8,7 @@
 #include <psp2/kernel/threadmgr.h>
 #include <psp2/io/fcntl.h>
 #include <psp2/io/stat.h>
+#include <psp2/ctrl.h>
 #include <stdio.h>
 
 /*
@@ -40,6 +41,22 @@ static void report(const char *stage, int result)
 	}
 }
 
+static int skip_requested(void)
+{
+	SceCtrlData pad = { 0 };
+	SceIoStat st    = { 0 };
+
+	if (sceCtrlPeekBufferPositive(0, &pad, 1) >= 0 && (pad.buttons & SCE_CTRL_DOWN)) {
+		report("skipped: D-pad Down", 0);
+		return 1;
+	}
+	if (sceIoGetstat("ux0:data/vita-agent-use.skip", &st) >= 0) {
+		report("skipped: skip file", 0);
+		return 1;
+	}
+	return 0;
+}
+
 static int load_service(SceSize argc, void *args)
 {
 	(void)argc;
@@ -55,6 +72,10 @@ static int load_service(SceSize argc, void *args)
 		directory = sceIoMkdir("ur0:data/vita-agent-use", 0777);
 	report("loader directory", directory);
 	report("loader worker started", 0);
+	if (skip_requested()) {
+		sceKernelExitDeleteThread(0);
+		return 0;
+	}
 
 	int rc = sceSysmoduleIsLoaded(SCE_SYSMODULE_NOTIFICATION_UTIL);
 

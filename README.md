@@ -158,3 +158,7 @@ This is [sethatron/vita-agent-use](https://github.com/sethatron/vita-agent-use),
 [shoui520/vita-agent-use](https://github.com/shoui520/vita-agent-use), changed from 2026-12-19 on the branch
 `psp`. The changes from upstream commit `9f2ef155` are the commits in `git log 9f2ef155..psp`. The fork stays
 under the GNU General Public License v3.0.
+
+Holding D-pad Down while the Vita boots keeps the runtime from starting for that boot, and so does the file
+`ux0:data/vita-agent-use.skip` for as long as it exists. The loader records either skip in
+`ur0:data/vita-agent-use/loader.log`.
