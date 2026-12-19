@@ -151,3 +151,10 @@ The agent can also use these tools when profiling or debugging:
 ## License
 
 vita-agent-use is licensed under the [GNU General Public License v3.0](LICENSE).
+
+## This fork
+
+This is [sethatron/vita-agent-use](https://github.com/sethatron/vita-agent-use), a modified version of
+[shoui520/vita-agent-use](https://github.com/shoui520/vita-agent-use), changed from 2026-12-19 on the branch
+`psp`. The changes from upstream commit `9f2ef155` are the commits in `git log 9f2ef155..psp`. The fork stays
+under the GNU General Public License v3.0.
