@@ -39,6 +39,11 @@ RUN_RECONNECT_WAIT = 90
 # in case the coredump.complete event was dropped.
 DUMP_CHECK_S = 10
 MAX_IPC = 1024 * 1024
+# On SIGTERM or SIGHUP, requests already accepted get this long to finish.
+STOP_GRACE_S = 5
+SERVER_STOPPING = {'status':'client_error','reason':'server_stopping',
+                   'message':'The PC server stopped before this request finished, so its outcome is unknown. '
+                             'Check the resulting state before repeating it; repeat a write only with the same operation ID.'}
 MAX_FRAME = 2 * 1024 * 1024
 TERMINAL = {'completed', 'cancelled', 'failed', 'connection_lost'}
 
@@ -57,6 +62,22 @@ def checked(reply):
     if reply.get('status') not in ('ok', 'accepted'):
         raise ClientError('Vita rejected operation: ' + json.dumps(reply, ensure_ascii=False))
     return reply.get('result', {})
+
+
+class LocalReply:
+    """One local request's reply channel, which writes at most one final reply."""
+    def __init__(self,sock):
+        self.sock=sock;self.lock=threading.Lock();self.answered=False;self.cancel=threading.Event()
+    def send(self,result,final=False):
+        encoded=json.dumps(result,ensure_ascii=False,separators=(',',':')).encode()+b'\n'
+        if len(encoded)>MAX_IPC:encoded=b'{"status":"client_error","message":"IPC reply exceeds 1 MiB; request a limit."}\n'
+        with self.lock:
+            if self.answered:return
+            self.answered=final
+            try:self.sock.sendall(encoded)
+            except OSError:
+                # The CLI went away: let loops waiting on it stop.
+                self.cancel.set()
 
 
 class ReceivedResponse:
@@ -826,32 +847,31 @@ class AgentServer:
         with contextlib.suppress(OSError):
             os.ftruncate(lock,0);os.pwrite(lock,(str(os.getpid())+'\n').encode(),0)
         server=self
+        inflight={};idle=threading.Condition()
         class Handler(socketserver.StreamRequestHandler):
             def handle(self):
                 self.request.settimeout(IPC_IDLE_TIMEOUT)
-                guard=threading.Lock();cancel=threading.Event();done=threading.Event()
-                def send(result):
-                    encoded=json.dumps(result,ensure_ascii=False,separators=(',',':')).encode()+b'\n'
-                    if len(encoded)>MAX_IPC:encoded=b'{"status":"client_error","message":"IPC reply exceeds 1 MiB; request a limit."}\n'
-                    with guard:
-                        try:
-                            self.wfile.write(encoded);self.wfile.flush()
-                        except OSError:
-                            # The CLI went away: let loops waiting on it stop.
-                            cancel.set()
+                reply=inflight[self.request];done=threading.Event()
                 def keepalive():
-                    while not done.wait(IPC_KEEPALIVE):send({'status':'keepalive'})
+                    while not done.wait(IPC_KEEPALIVE):reply.send({'status':'keepalive'})
                 try:
                     raw=self.rfile.readline(MAX_IPC+1)
                     if len(raw)>MAX_IPC or not raw.endswith(b'\n'):raise ClientError('IPC request exceeds limit or lacks framing.')
                     threading.Thread(target=keepalive,name='vita-ipc-keepalive',daemon=True).start()
-                    result=server.dispatch(strict_json(raw),progress=send,cancel=cancel)
+                    result=server.dispatch(strict_json(raw),progress=reply.send,cancel=reply.cancel)
                 except (NativeFrameError,UploadError,UncertainOutcomeError) as exc:result=exc.as_result()
                 except Exception as exc:result={'status':'client_error','message':str(exc)}
                 finally:done.set()
-                send(result)
+                reply.send(result,final=True)
         class Listener(socketserver.ThreadingUnixStreamServer):
             daemon_threads=True
+            def process_request(self,request,client_address):
+                # Registered before its thread starts, so a stop can always answer it.
+                with idle:inflight[request]=LocalReply(request)
+                super().process_request(request,client_address)
+            def shutdown_request(self,request):
+                with idle:inflight.pop(request,None);idle.notify_all()
+                super().shutdown_request(request)
         with contextlib.suppress(FileNotFoundError):path.unlink()
         handlers={}
         def stop(signum,frame):
@@ -870,6 +890,12 @@ class AgentServer:
                 print(json.dumps({'status':'ok','result':{'listening':str(path),'connected':self.connected,'transport':'persistent_tls_push'}}),flush=True)
                 listener.serve_forever(poll_interval=.25)
         finally:
+            # The listener is closed by now, so no new request arrives while these finish.
+            with idle:
+                with contextlib.suppress(KeyboardInterrupt):idle.wait_for(lambda:not inflight,timeout=STOP_GRACE_S)
+                unfinished=list(inflight.values())
+            for reply in unfinished:
+                reply.send(SERVER_STOPPING,final=True);reply.cancel.set()
             self.closing.set()
             if self.runs.busy():
                 self.runs.cancel()
@@ -896,6 +922,7 @@ def request(options,method,args=None,*,emit_progress=None,emit_output=None):
             with sock.makefile('rb') as stream:
                 while True:
                     raw=stream.readline(MAX_IPC+1)
+                    if not raw:raise ClientError('The PC server closed the connection without a reply, so the outcome is unknown; check the resulting state before repeating it.')
                     if len(raw)>MAX_IPC or not raw.endswith(b'\n'):raise ClientError('Incomplete or oversized PC server reply.')
                     reply=strict_json(raw)
                     # Commands that only stream output (performance samples) end with null.
